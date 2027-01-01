@@ -4,87 +4,94 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>나의 여행 동선 지도 · YouTube 여행 코스 아카이브</title>
-  <meta name="description" content="유튜브 속 여행 코스와 맛집·카페 동선을 실제 지도 위에 정리하고, 타임스탬프 영상과 길찾기를 한 번에 확인하는 나만의 여행 지도입니다." />
+  <meta name="description" content="유튜브 속 여행 코스와 서울 건축·골목 동선을 한눈에 확인하고, 타임스탬프 영상과 도보·대중교통 길찾기까지 바로 여는 나만의 여행 지도입니다." />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="나의 여행 동선 지도 · 회현동·남촌길·남대문시장 골목 투어" />
-  <meta property="og:description" content="유튜브 여행 코스를 지도 위 동선으로 확인하고, 타임스탬프 영상·네이버지도·카카오맵 길찾기까지 한 번에!" />
+  <meta property="og:title" content="나의 여행 동선 지도 · 서울 중구 4대 골목투어 & 서울 건축물 TOP 10" />
+  <meta property="og:description" content="회현동 · 명동 · 필동 · 중림동 골목 투어와 서울 건축물 TOP 10 대중교통 최적 동선을 한눈에 확인하세요." />
   <meta property="og:image" content="https://img.youtube.com/vi/qvbrKNy-2Vk/hqdefault.jpg" />
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Header -->
+    <!-- Slim Single-Row Header -->
     <header class="topbar">
-      <div class="topbar-left">
-        <button id="openTripsBtn" class="trip-switcher-btn" title="저장된 여행 코스 선택">
-          <span class="brand-dot">🗺️</span>
-          <span class="switcher-text">
-            <span class="switcher-kicker">여행 코스 선택 ▾</span>
-            <strong id="headerTripTitle" class="switcher-title">불러오는 중...</strong>
-          </span>
-          <span id="tripCountBadge" class="count-pill">1</span>
-        </button>
-      </div>
+      <button id="openTripsBtn" class="trip-switcher-btn" title="저장된 여행 코스 선택">
+        <span class="brand-dot">🗺️</span>
+        <span class="switcher-text">
+          <span class="switcher-kicker">코스 선택 ▾</span>
+          <strong id="headerTripTitle" class="switcher-title">불러오는 중...</strong>
+        </span>
+        <span id="tripCountBadge" class="count-pill">5</span>
+      </button>
 
       <div class="topbar-actions">
-        <button id="newTripBtn" class="btn btn-primary" title="새 여행 코스 추가">
-          <span>＋ 새 여행</span>
-        </button>
-        <button id="shareBtn" class="btn btn-ghost" title="카카오톡 공유 및 데이터 백업">
-          <span>💬 카톡 공유</span>
-        </button>
+        <button id="shareBtn" class="btn btn-soft" title="카카오톡 공유 및 데이터 백업">💬 <span class="hide-xs">공유</span></button>
+        <button id="newTripBtn" class="btn btn-primary" title="새 여행 코스 추가">＋ <span class="hide-xs">새 여행</span></button>
         <button id="themeToggleBtn" class="btn btn-icon" title="다크/라이트 모드 전환" aria-label="테마 전환">🌙</button>
       </div>
     </header>
 
+    <!-- Mobile View Tabs (visible < 1024px) -->
+    <nav class="mobile-tabs" aria-label="화면 전환">
+      <button class="m-tab active" data-mtab="map">🗺️ 지도</button>
+      <button class="m-tab" data-mtab="overview">📋 전체 루트 한눈에</button>
+      <button class="m-tab" data-mtab="youtube">▶ 유튜브 영상</button>
+    </nav>
+
     <!-- Main Split Workspace -->
-    <main class="workspace">
+    <main id="workspace" class="workspace" data-mobile-tab="map">
       <!-- Interactive Leaflet Map Section -->
       <section class="map-section">
-        <div id="map" class="map-canvas"></div>
+        <div class="map-stage">
+          <div id="map" class="map-canvas"></div>
 
-        <!-- Map Picking Banner (shown only when picking coords) -->
-        <div id="pickModeBanner" class="pick-banner hidden">
-          <span>📍 지도에서 원하는 위치를 클릭하세요</span>
-          <button id="cancelPickBtn" class="btn btn-xs btn-ghost">취소</button>
+          <!-- Map Picking Banner -->
+          <div id="pickModeBanner" class="pick-banner hidden">
+            <span>📍 지도에서 위치를 클릭하세요</span>
+            <button id="cancelPickBtn" class="btn btn-xs btn-ghost">취소</button>
+          </div>
+
+          <!-- Desktop Floating Playback Bar -->
+          <div class="map-overlay-bottom">
+            <div class="playback-bar">
+              <button id="prevStopBtn" class="pb-btn" title="이전 지점">◀</button>
+              <button id="playRouteBtn" class="pb-btn pb-primary">▶ 동선 재생</button>
+              <button id="nextStopBtn" class="pb-btn" title="다음 지점">▶</button>
+              <span id="legInfoPill" class="leg-pill">지점을 선택해 주세요</span>
+            </div>
+          </div>
         </div>
 
-        <!-- Top-Left Map Overlay: Style + Quick Fit -->
-        <div class="map-overlay-tl">
-          <div class="map-pill-group">
-            <button id="fitAllBtn" class="map-pill" title="전체 코스 보기">🗺️ 전체</button>
-            <button id="locateMeBtn" class="map-pill" title="내 현재 위치(GPS)">📍 내 위치</button>
-            <select id="tileStyleSelect" class="map-select" aria-label="지도 스타일">
-              <option value="osm">오픈스트리트맵</option>
+        <!-- Clean Uncluttered Map Toolbar (below map canvas, never obscures map!) -->
+        <div class="map-toolbar">
+          <div class="map-toolbar-row">
+            <button id="fitAllBtn" class="tool-chip" title="전체 코스 한눈에 맞추기">🗺️ 전체보기</button>
+            <button id="toggleLabelsBtn" class="tool-chip active" title="지도 위 장소 이름 표시 켜기/끄기">🏷️ 지명</button>
+            <button id="expandMapBtn" class="tool-chip show-mobile-only" title="지도 크게 보기">⤢ 크게</button>
+            <button id="locateMeBtn" class="tool-chip" title="현재 내 위치">📍 내위치</button>
+            <select id="tileStyleSelect" class="tool-select" aria-label="지도 스타일">
+              <option value="osm">기본 지도</option>
+              <option value="hot">따뜻한 지도</option>
               <option value="dark">다크 지도</option>
-              <option value="esri">Esri 도로 지도</option>
-              <option value="satellite">위성 지도</option>
             </select>
           </div>
-          <div id="zoneLegend" class="zone-legend"></div>
-        </div>
-
-        <!-- Bottom Floating Tour Playback Bar -->
-        <div class="map-overlay-bottom">
-          <div class="playback-bar">
-            <button id="prevStopBtn" class="pb-btn" title="이전 지점">◀</button>
-            <button id="playRouteBtn" class="pb-btn pb-primary">▶ 동선 재생</button>
-            <button id="nextStopBtn" class="pb-btn" title="다음 지점">▶</button>
-            <span id="legInfoPill" class="leg-pill">지점을 선택해 주세요</span>
-          </div>
+          <div id="zoneLegend" class="zone-legend-bar"></div>
+          <!-- Quick Horizontal Route Strip (see entire 1→N flow immediately under the map!) -->
+          <div id="quickRouteStrip" class="quick-route-strip" aria-label="전체 동선 빠른 이동"></div>
         </div>
       </section>
 
       <!-- Right / Bottom Info & Timeline Panel -->
       <aside class="side-panel">
         <!-- Trip Meta + Stats -->
-        <div class="panel-block trip-summary">
+        <div class="panel-block trip-summary" data-panel="overview">
           <div class="summary-head">
             <div class="summary-titles">
               <div class="summary-meta-row">
+                <span id="tripModeBadge" class="badge badge-mode">🚶 도보 코스</span>
                 <span id="tripRegionBadge" class="badge badge-accent">서울 중구</span>
                 <span id="tripDurationText" class="muted-xs"></span>
               </div>
@@ -93,13 +100,14 @@
             </div>
             <button id="editTripBtn" class="btn btn-xs btn-ghost" title="현재 여행 정보 수정">편집</button>
           </div>
+
           <div class="stats-grid">
             <div class="stat-box">
               <span class="stat-label">방문 지점</span>
               <strong id="statStops" class="stat-val">-</strong>
             </div>
             <div class="stat-box">
-              <span class="stat-label">총 도보 거리</span>
+              <span id="statDistLabel" class="stat-label">총 이동 거리</span>
               <strong id="statDist" class="stat-val">-</strong>
             </div>
             <div class="stat-box">
@@ -107,10 +115,19 @@
               <strong id="statWalk" class="stat-val">-</strong>
             </div>
           </div>
+
+          <!-- Optional Transit Strategy / Multi-Day Tip Box -->
+          <div id="tripGuideNote" class="guide-note hidden"></div>
+
+          <!-- Optional Sort Order Switcher (for Transit / Ranking videos) -->
+          <div id="orderToggleRow" class="order-toggle-row hidden">
+            <button id="orderOptimalBtn" class="order-btn active">🚇 추천 대중교통 동선</button>
+            <button id="orderVideoBtn" class="order-btn">🎬 영상 소개 순서</button>
+          </div>
         </div>
 
         <!-- YouTube Video Card & Embedded Player -->
-        <div id="youtubeBlock" class="panel-block yt-block">
+        <div id="youtubeBlock" class="panel-block yt-block" data-panel="youtube">
           <div class="yt-header">
             <div class="yt-meta">
               <span class="yt-badge">▶ YouTube</span>
@@ -126,23 +143,26 @@
             <img id="ytThumb" class="yt-thumb" alt="YouTube 썸네일" />
             <div class="yt-preview-info">
               <div id="ytTitle" class="yt-title"></div>
-              <div class="yt-hint">아래 지점의 타임스탬프를 누르면 해당 구간부터 바로 재생됩니다.</div>
+              <div class="yt-hint">지점의 타임스탬프를 누르면 해당 구간부터 바로 재생됩니다.</div>
             </div>
           </div>
 
           <div id="ytEmbedWrap" class="yt-embed-wrap hidden">
             <iframe id="ytIframe" title="YouTube 여행 영상" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
           </div>
+
+          <!-- Quick YouTube Chapter Jump List (shown in mobile YouTube tab) -->
+          <div id="ytChapterList" class="yt-chapter-list"></div>
         </div>
 
         <!-- Selected Stop Detail Card -->
-        <div id="stopDetailCard" class="panel-block stop-detail"></div>
+        <div id="stopDetailCard" class="panel-block stop-detail" data-panel="map"></div>
 
-        <!-- Category Filters + Stop List -->
-        <div class="panel-block timeline-block">
+        <!-- Full Route Overview / Chronological Timeline -->
+        <div class="panel-block timeline-block" data-panel="overview">
           <div class="timeline-head">
             <div class="timeline-title-row">
-              <h2>이동 동선 순서</h2>
+              <h2 id="timelineHeading">전체 이동 동선 (1 → N)</h2>
               <button id="addStopBtn" class="btn btn-xs btn-primary">＋ 장소 추가</button>
             </div>
             <div id="categoryFilterBar" class="filter-pills"></div>
@@ -150,7 +170,7 @@
           <div id="stopTimeline" class="stop-timeline"></div>
           <div class="timeline-footer">
             <a id="googleFullRouteLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline-full">
-              🚶 구글지도 전체 코스 도보 길찾기 ↗
+              🗺️ 구글지도 전체 코스 길찾기 ↗
             </a>
           </div>
         </div>
@@ -164,7 +184,7 @@
       <div class="modal-header">
         <div>
           <h3>저장된 여행 코스</h3>
-          <p class="muted-xs">여행을 선택해 동선과 유튜브 영상을 확인하거나 새 코스를 추가하세요.</p>
+          <p class="muted-xs">원하는 코스를 선택하면 지도와 유튜브 타임스탬프가 바로 전환됩니다.</p>
         </div>
         <button class="modal-close" data-close="tripsModal" aria-label="닫기">✕</button>
       </div>
@@ -197,14 +217,23 @@
             <input id="tfRegion" type="text" placeholder="예: 서울 성동구" />
           </label>
           <label class="field">
+            <span>이동 방식</span>
+            <select id="tfMode">
+              <option value="walking">🚶 도보 코스</option>
+              <option value="transit">🚇 대중교통 코스</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
             <span>예상 소요</span>
             <input id="tfDuration" type="text" placeholder="예: 반나절 코스" />
           </label>
+          <label class="field">
+            <span>한 줄 설명</span>
+            <input id="tfSubtitle" type="text" placeholder="예: 맛집과 숨은 골목 카페 도보 루트" />
+          </label>
         </div>
-        <label class="field">
-          <span>한 줄 설명</span>
-          <input id="tfSubtitle" type="text" placeholder="예: 맛집과 숨은 골목 카페를 묶은 도보 루트" />
-        </label>
         <label class="field">
           <span>관련 유튜브 링크 (선택)</span>
           <input id="tfYtUrl" type="url" placeholder="https://www.youtube.com/watch?v=... 또는 https://youtu.be/..." />
@@ -251,7 +280,7 @@
             <input id="sfName" type="text" required placeholder="예: 카페 계단집" />
           </label>
           <label class="field">
-            <span>부제 / 영문명</span>
+            <span>부제 / 건축가 / 영문명</span>
             <input id="sfSub" type="text" placeholder="예: 1935 적산가옥 카페" />
           </label>
         </div>
@@ -263,6 +292,7 @@
               <option value="cafe">카페·디저트</option>
               <option value="food">맛집·먹거리</option>
               <option value="walk">역사·산책</option>
+              <option value="arch">건축·전시</option>
             </select>
           </label>
           <label class="field">
@@ -271,6 +301,7 @@
               <option value="1">구간 1 (코랄)</option>
               <option value="2">구간 2 (에메랄드)</option>
               <option value="3">구간 3 (블루)</option>
+              <option value="4">구간 4 (바이올렛)</option>
             </select>
           </label>
           <label class="field">
@@ -302,11 +333,11 @@
 
         <label class="field">
           <span>방문 메모 / 하이라이트</span>
-          <textarea id="sfHighlight" rows="2" placeholder="추천 메뉴, 볼거리, 인상적인 포인트"></textarea>
+          <textarea id="sfHighlight" rows="2" placeholder="추천 메뉴, 건축 포인트, 볼거리"></textarea>
         </label>
         <label class="field">
-          <span>방문 팁</span>
-          <input id="sfTip" type="text" placeholder="예: 월요일 휴무, 오픈런 추천" />
+          <span>방문 / 교통 팁</span>
+          <input id="sfTip" type="text" placeholder="예: 4호선 신용산역 직결, 사전 예약 필수" />
         </label>
 
         <div class="modal-footer-inline">
@@ -325,7 +356,7 @@
       <div class="modal-header">
         <div>
           <h3>카카오톡 공유 · 데이터 백업</h3>
-          <p class="muted-xs">나와의 채팅방에 복사해 두면 모바일에서 언제든 다시 열 수 있습니다.</p>
+          <p class="muted-xs">나와의 채팅방이나 가족에게 공유해 모바일에서 바로 확인하세요.</p>
         </div>
         <button class="modal-close" data-close="shareModal" aria-label="닫기">✕</button>
       </div>
@@ -347,15 +378,13 @@
           </label>
           <button id="resetDataBtn" class="btn btn-ghost">↺ 기본 데이터 복원</button>
         </div>
-        <p class="muted-xs">💡 웹에서 추가·수정한 여행은 현재 브라우저에 자동 저장됩니다. <strong>JSON 파일 백업</strong>으로 내려받은 파일을 GitHub 저장소의 <code>data/trips.json</code>에 반영하면 모든 기기에서 영구적으로 동기화됩니다.</p>
       </div>
     </div>
   </div>
 
-  <!-- Toast Notification -->
   <div id="toast" class="toast hidden"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>

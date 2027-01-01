@@ -1,5 +1,5 @@
-/* Travel Route Map — Static GitHub Pages Web App */
-const STORAGE_KEY = "travel_route_map_state_v1";
+/* Travel Route Map v4 — Mobile-First KakaoTalk & Transit-Ready Web App */
+const STORAGE_KEY = "travel_route_map_state_v2";
 const THEME_KEY = "travel_route_map_theme_v1";
 
 const CATEGORIES = {
@@ -7,19 +7,28 @@ const CATEGORIES = {
   shop: { label: "공간·쇼핑" },
   cafe: { label: "카페·디저트" },
   food: { label: "맛집·먹거리" },
-  walk: { label: "역사·산책" }
+  walk: { label: "역사·산책" },
+  arch: { label: "건축·전시" }
 };
 
 const DEFAULT_ZONES = [
   { id: 1, name: "구간 1", color: "#E05A47" },
   { id: 2, name: "구간 2", color: "#168F6E" },
-  { id: 3, name: "구간 3", color: "#3466E8" }
+  { id: 3, name: "구간 3", color: "#3466E8" },
+  { id: 4, name: "구간 4", color: "#7C4DFF" }
 ];
 
+// 100% API-key-free tile providers (Zero CARTO watermarks)
 const TILE_LAYERS = {
   osm: {
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     attr: "&copy; OpenStreetMap contributors",
+    maxNativeZoom: 19,
+    darkFilter: false
+  },
+  hot: {
+    url: "https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+    attr: "&copy; OpenStreetMap, Humanitarian style",
     maxNativeZoom: 19,
     darkFilter: false
   },
@@ -28,30 +37,21 @@ const TILE_LAYERS = {
     attr: "&copy; OpenStreetMap contributors",
     maxNativeZoom: 19,
     darkFilter: true
-  },
-  esri: {
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-    attr: "&copy; Esri, HERE, Garmin, OpenStreetMap",
-    maxNativeZoom: 18,
-    darkFilter: false
-  },
-  satellite: {
-    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-    attr: "&copy; Esri, Maxar, Earthstar Geographics",
-    maxNativeZoom: 18,
-    darkFilter: false
   }
 };
 
-// App State
+// State
 let baseTrips = [];
 let trips = [];
 let currentTripId = null;
 let selectedStopId = null;
 let activeCategory = "all";
+let routeOrderMode = "optimal"; // "optimal" | "video"
+let showLabels = true;
 let ytPlayerOpen = false;
 let playTimer = null;
 let pickingForStopModal = false;
+let mobileTab = "map";
 
 // Leaflet instances
 let map = null;
@@ -61,7 +61,6 @@ let activeLegLayer = null;
 let markerMap = new Map();
 let userLocMarker = null;
 
-// --- Utilities ---
 const $ = (id) => document.getElementById(id);
 
 function showToast(msg) {
@@ -70,6 +69,14 @@ function showToast(msg) {
   el.classList.remove("hidden");
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.add("hidden"), 2300);
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function haversineMeters(a, b) {
@@ -83,20 +90,25 @@ function haversineMeters(a, b) {
   return Math.round(2 * R * Math.asin(Math.sqrt(h)));
 }
 
+function calcBearing(a, b) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const lat1 = toRad(a[0]), lat2 = toRad(b[0]);
+  const dLon = toRad(b[1] - a[1]);
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
 function parseYouTubeUrl(url) {
   if (!url) return { videoId: "", start: 0 };
   try {
     const u = new URL(url.trim());
     let videoId = "";
-    if (u.hostname.includes("youtu.be")) {
-      videoId = u.pathname.replace("/", "").split("/")[0];
-    } else if (u.pathname.startsWith("/shorts/")) {
-      videoId = u.pathname.split("/")[2] || "";
-    } else if (u.pathname.startsWith("/embed/")) {
-      videoId = u.pathname.split("/")[2] || "";
-    } else {
-      videoId = u.searchParams.get("v") || "";
-    }
+    if (u.hostname.includes("youtu.be")) videoId = u.pathname.replace("/", "").split("/")[0];
+    else if (u.pathname.startsWith("/shorts/")) videoId = u.pathname.split("/")[2] || "";
+    else if (u.pathname.startsWith("/embed/")) videoId = u.pathname.split("/")[2] || "";
+    else videoId = u.searchParams.get("v") || "";
     let start = 0;
     const t = u.searchParams.get("t") || u.searchParams.get("start") || "";
     if (t) {
@@ -121,13 +133,20 @@ function parseTimeToSec(str) {
 
 function formatSec(sec) {
   const s = Math.max(0, Math.floor(sec || 0));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, "0")}`;
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 function getCurrentTrip() {
   return trips.find((t) => t.id === currentTripId) || trips[0] || null;
+}
+
+function getOrderedStops(trip) {
+  if (!trip?.stops) return [];
+  if (routeOrderMode === "video" && trip.videoOrder?.length === trip.stops.length) {
+    const byId = new Map(trip.stops.map((s) => [s.id, s]));
+    return trip.videoOrder.map((id) => byId.get(id)).filter(Boolean);
+  }
+  return trip.stops;
 }
 
 function getZoneColor(trip, zoneId) {
@@ -136,19 +155,27 @@ function getZoneColor(trip, zoneId) {
 }
 
 function getTripLegs(trip) {
-  if (!trip || !trip.stops || trip.stops.length < 2) return [];
+  const stops = getOrderedStops(trip);
+  if (stops.length < 2) return [];
   const legByPair = new Map();
   (trip.legs || []).forEach((l) => legByPair.set(`${l.from}->${l.to}`, l));
   const result = [];
-  for (let i = 0; i < trip.stops.length - 1; i++) {
-    const a = trip.stops[i];
-    const b = trip.stops[i + 1];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
     const existing = legByPair.get(`${a.id}->${b.id}`);
     if (existing && existing.coords?.length >= 2) {
       result.push(existing);
     } else {
       const dist = haversineMeters([a.lat, a.lng], [b.lat, b.lng]);
-      result.push({ from: a.id, to: b.id, dist, coords: [[a.lat, a.lng], [b.lat, b.lng]] });
+      result.push({
+        from: a.id,
+        to: b.id,
+        dist,
+        transit: existing?.transit || null,
+        durationMin: existing?.durationMin || null,
+        coords: [[a.lat, a.lng], [b.lat, b.lng]]
+      });
     }
   }
   return result;
@@ -156,9 +183,9 @@ function getTripLegs(trip) {
 
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, trips }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, trips }));
   } catch (e) {
-    console.warn("Failed to persist state:", e);
+    console.warn("Storage write failed:", e);
   }
 }
 
@@ -173,7 +200,7 @@ function updateUrlParams() {
 // --- Theme ---
 function initTheme() {
   const saved = localStorage.getItem(THEME_KEY);
-  const dark = saved ? saved === "dark" : window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+  const dark = saved ? saved === "dark" : false; // Default bright light theme for crisp mobile map readability
   applyTheme(dark);
 }
 
@@ -188,9 +215,21 @@ function applyTheme(isDark) {
   }
 }
 
+// --- Mobile Tabs ---
+function setMobileTab(tab) {
+  mobileTab = tab;
+  $("workspace").setAttribute("data-mobile-tab", tab);
+  document.querySelectorAll(".m-tab").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mtab === tab);
+  });
+  if (tab === "map" && map) {
+    setTimeout(() => map.invalidateSize(), 60);
+  }
+}
+
 // --- Map Setup ---
 function initMap() {
-  map = L.map("map", { zoomControl: false, preferCanvas: false }).setView([37.558, 126.979], 16);
+  map = L.map("map", { zoomControl: false }).setView([37.558, 126.979], 16);
   L.control.zoom({ position: "topright" }).addTo(map);
 
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
@@ -222,6 +261,27 @@ function setTileLayer(styleKey) {
   $("map").classList.toggle("dark-tiles", Boolean(cfg.darkFilter));
 }
 
+function addDirectionArrow(coords, color) {
+  if (!coords || coords.length < 2) return;
+  const midIdx = Math.floor((coords.length - 1) / 2);
+  const p1 = coords[midIdx];
+  const p2 = coords[Math.min(midIdx + 1, coords.length - 1)];
+  if (haversineMeters(p1, p2) < 18) return;
+  const midLat = (p1[0] + p2[0]) / 2;
+  const midLng = (p1[1] + p2[1]) / 2;
+  const angle = calcBearing(p1, p2);
+  const icon = L.divIcon({
+    className: "route-arrow-icon",
+    iconSize: [18, 18],
+    iconAnchor: [9, 9],
+    html: `<svg width="18" height="18" viewBox="0 0 18 18" style="transform:rotate(${Math.round(angle - 90)}deg);display:block;">
+      <circle cx="9" cy="9" r="7.5" fill="#ffffff" fill-opacity="0.92" stroke="${color}" stroke-width="1.5"/>
+      <path d="M6.5 5.2 L12.5 9 L6.5 12.8 Z" fill="${color}"/>
+    </svg>`
+  });
+  L.marker([midLat, midLng], { icon, interactive: false, zIndexOffset: 50 }).addTo(routeLayerGroup);
+}
+
 function renderMapForTrip(fitBounds = true) {
   const trip = getCurrentTrip();
   routeLayerGroup.clearLayers();
@@ -238,32 +298,48 @@ function renderMapForTrip(fitBounds = true) {
   (trip.zones || DEFAULT_ZONES).forEach((z) => {
     const chip = document.createElement("span");
     chip.className = "zone-chip";
-    chip.innerHTML = `<span class="zone-dot" style="background:${z.color}"></span>${z.name}`;
+    chip.innerHTML = `<span class="zone-dot" style="background:${z.color}"></span>${escapeHtml(z.name)}`;
     legend.appendChild(chip);
   });
 
+  const stops = getOrderedStops(trip);
   const legs = getTripLegs(trip);
+  const isTransit = trip.transportMode === "transit";
+
+  // Route polylines + direction arrows
   legs.forEach((leg) => {
-    const dest = trip.stops.find((s) => s.id === leg.to);
+    const dest = stops.find((s) => s.id === leg.to);
     const col = getZoneColor(trip, dest?.zone || 1);
-    L.polyline(leg.coords, { color: "#ffffff", weight: 7, opacity: 0.7 }).addTo(routeLayerGroup);
-    L.polyline(leg.coords, { color: col, weight: 4, opacity: 0.85 }).addTo(routeLayerGroup);
+    L.polyline(leg.coords, { color: "#ffffff", weight: isTransit ? 6 : 8, opacity: 0.85 }).addTo(routeLayerGroup);
+    L.polyline(leg.coords, {
+      color: col,
+      weight: isTransit ? 3.5 : 4.5,
+      dashArray: isTransit ? "9 7" : null,
+      opacity: 0.9
+    }).addTo(routeLayerGroup);
+    addDirectionArrow(leg.coords, col);
   });
 
-  // Markers
-  trip.stops.forEach((s, idx) => {
+  // Numbered Markers with clean permanent place-name tags (toggleable)
+  stops.forEach((s, idx) => {
     const col = getZoneColor(trip, s.zone);
+    const isFirst = idx === 0;
+    const isLast = idx === stops.length - 1 && stops.length > 1;
+    const endChip = isFirst ? `<span class="pin-end-chip">출발</span>` : isLast ? `<span class="pin-end-chip" style="background:#168f6e">도착</span>` : "";
+
     const icon = L.divIcon({
       className: "custom-pin",
-      iconSize: [32, 32],
-      iconAnchor: [16, 16],
+      iconSize: [30, 30],
+      iconAnchor: [0, 0],
       html: `<div class="pin-wrap" data-id="${s.id}" style="color:${col}">
-        <div class="pin-halo hidden"></div>
-        <div class="pin-badge" style="background:${col}">${idx + 1}</div>
+        <div class="pin-circle-box">
+          <div class="pin-halo hidden"></div>
+          <div class="pin-badge" style="background:${col}">${idx + 1}</div>
+        </div>
+        <span class="pin-name-tag">${endChip}${escapeHtml(s.name)}</span>
       </div>`
     });
-    const m = L.marker([s.lat, s.lng], { icon, zIndexOffset: 100 }).addTo(routeLayerGroup);
-    m.bindTooltip(`${idx + 1}. ${s.name}`, { direction: "top", offset: [0, -14], className: "stop-tooltip" });
+    const m = L.marker([s.lat, s.lng], { icon, zIndexOffset: isFirst || isLast ? 300 : 120 }).addTo(routeLayerGroup);
     m.on("click", () => {
       if (pickingForStopModal) return;
       stopPlayback();
@@ -272,9 +348,11 @@ function renderMapForTrip(fitBounds = true) {
     markerMap.set(s.id, m);
   });
 
-  if (fitBounds && trip.stops.length > 0) {
-    const bounds = L.latLngBounds(trip.stops.map((s) => [s.lat, s.lng]));
-    map.fitBounds(bounds, { padding: [46, 46], maxZoom: 17 });
+  $("map").classList.toggle("hide-labels", !showLabels);
+
+  if (fitBounds && stops.length > 0) {
+    const bounds = L.latLngBounds(stops.map((s) => [s.lat, s.lng]));
+    map.fitBounds(bounds, { padding: [38, 38], maxZoom: isTransit ? 13 : 16 });
   }
   updateMapActiveState();
 }
@@ -282,6 +360,7 @@ function renderMapForTrip(fitBounds = true) {
 function updateMapActiveState() {
   const trip = getCurrentTrip();
   if (!trip) return;
+  const stops = getOrderedStops(trip);
   const legs = getTripLegs(trip);
   const inLeg = legs.find((l) => l.to === selectedStopId);
 
@@ -293,18 +372,23 @@ function updateMapActiveState() {
   if (inLeg) {
     activeLegLayer = L.polyline(inLeg.coords, {
       color: "#1f5eff",
-      weight: 5,
+      weight: 5.5,
       dashArray: "8 8",
-      opacity: 0.95
+      opacity: 0.98
     }).addTo(map);
-    const prevIdx = trip.stops.findIndex((s) => s.id === inLeg.from) + 1;
-    const curIdx = trip.stops.findIndex((s) => s.id === inLeg.to) + 1;
-    $("legInfoPill").textContent = `${prevIdx}→${curIdx} 구간 · 약 ${inLeg.dist}m (도보 ${Math.max(1, Math.round(inLeg.dist / 65))}분)`;
+    const prevIdx = stops.findIndex((s) => s.id === inLeg.from) + 1;
+    const curIdx = stops.findIndex((s) => s.id === inLeg.to) + 1;
+    if (inLeg.transit) {
+      $("legInfoPill").textContent = `${prevIdx}→${curIdx} · ${inLeg.transit}`;
+    } else {
+      const distStr = inLeg.dist >= 1000 ? `${(inLeg.dist / 1000).toFixed(1)}km` : `${inLeg.dist}m`;
+      $("legInfoPill").textContent = `${prevIdx}→${curIdx} 구간 · 약 ${distStr} (${inLeg.durationMin || Math.max(1, Math.round(inLeg.dist / 65))}분)`;
+    }
   } else {
-    $("legInfoPill").textContent = trip.stops.length ? "출발 지점" : "장소를 추가해 보세요";
+    $("legInfoPill").textContent = stops.length ? "1번 출발 지점" : "장소를 추가해 보세요";
   }
 
-  trip.stops.forEach((s) => {
+  stops.forEach((s) => {
     const m = markerMap.get(s.id);
     if (!m) return;
     const el = m.getElement();
@@ -316,32 +400,59 @@ function updateMapActiveState() {
     wrap.classList.toggle("active", isSel);
     wrap.classList.toggle("dimmed", !matches && !isSel);
     halo.classList.toggle("hidden", !isSel);
-    m.setZIndexOffset(isSel ? 900 : 100);
+    m.setZIndexOffset(isSel ? 950 : 120);
   });
 }
 
-// --- Rendering Side Panel ---
+// --- Rendering All UI ---
 function renderAll(fitMap = true) {
   const trip = getCurrentTrip();
   $("tripCountBadge").textContent = String(trips.length);
   if (!trip) return;
 
-  if (!trip.stops.some((s) => s.id === selectedStopId)) {
-    selectedStopId = trip.stops[0]?.id ?? null;
+  const stops = getOrderedStops(trip);
+  if (!stops.some((s) => s.id === selectedStopId)) {
+    selectedStopId = stops[0]?.id ?? null;
   }
 
   const legs = getTripLegs(trip);
   const totalDist = legs.reduce((acc, l) => acc + l.dist, 0);
+  const isTransit = trip.transportMode === "transit";
+  const totalTransitMin = legs.reduce((acc, l) => acc + (l.durationMin || Math.max(1, Math.round(l.dist / (isTransit ? 320 : 65)))), 0);
 
   $("headerTripTitle").textContent = trip.title;
   $("tripTitle").textContent = trip.title;
   $("tripSubtitle").textContent = trip.subtitle || "";
+  $("tripModeBadge").textContent = isTransit ? "🚇 대중교통 코스" : "🚶 도보 코스";
   $("tripRegionBadge").textContent = trip.region || "여행 코스";
   $("tripDurationText").textContent = trip.durationText || "";
-  $("statStops").textContent = `${trip.stops.length}곳`;
-  $("statDist").textContent = totalDist >= 1000 ? `${(totalDist / 1000).toFixed(2)} km` : `${totalDist} m`;
-  $("statWalk").textContent = `약 ${Math.max(1, Math.round(totalDist / 65))}분`;
+  $("statStops").textContent = `${stops.length}곳`;
+  $("statDistLabel").textContent = isTransit ? "총 이동 거리" : "총 도보 거리";
+  $("statDist").textContent = totalDist >= 1000 ? `${(totalDist / 1000).toFixed(1)} km` : `${totalDist} m`;
+  $("statWalk").textContent = totalTransitMin >= 60
+    ? `약 ${Math.floor(totalTransitMin / 60)}시간 ${totalTransitMin % 60}분`
+    : `약 ${totalTransitMin}분`;
 
+  const noteEl = $("tripGuideNote");
+  if (trip.guideNote) {
+    noteEl.innerHTML = trip.guideNote;
+    noteEl.classList.remove("hidden");
+  } else {
+    noteEl.classList.add("hidden");
+  }
+
+  const hasAltOrder = Boolean(trip.videoOrder?.length === trip.stops.length);
+  $("orderToggleRow").classList.toggle("hidden", !hasAltOrder);
+  if (hasAltOrder) {
+    $("orderOptimalBtn").classList.toggle("active", routeOrderMode === "optimal");
+    $("orderVideoBtn").classList.toggle("active", routeOrderMode === "video");
+  }
+
+  $("timelineHeading").textContent = isTransit
+    ? (routeOrderMode === "optimal" ? "추천 대중교통 동선 (1 → N)" : "영상 순위 순서")
+    : `전체 도보 동선 (1 → ${stops.length})`;
+
+  renderQuickRouteStrip(trip);
   renderYouTubeBlock(trip);
   renderCategoryFilters(trip);
   renderStopDetail(trip);
@@ -349,6 +460,32 @@ function renderAll(fitMap = true) {
   renderGoogleFullRouteLink(trip);
   renderMapForTrip(fitMap);
   updateUrlParams();
+}
+
+function renderQuickRouteStrip(trip) {
+  const strip = $("quickRouteStrip");
+  strip.innerHTML = "";
+  const stops = getOrderedStops(trip);
+  stops.forEach((s, idx) => {
+    const col = getZoneColor(trip, s.zone);
+    const btn = document.createElement("button");
+    btn.className = `q-stop-pill ${s.id === selectedStopId ? "active" : ""}`;
+    btn.innerHTML = `<span class="q-stop-num" style="background:${col}">${idx + 1}</span><span>${escapeHtml(s.name)}</span>`;
+    btn.onclick = () => {
+      stopPlayback();
+      selectStop(s.id, true);
+    };
+    strip.appendChild(btn);
+    if (s.id === selectedStopId) {
+      requestAnimationFrame(() => btn.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" }));
+    }
+    if (idx < stops.length - 1) {
+      const arr = document.createElement("span");
+      arr.className = "q-arrow";
+      arr.textContent = "→";
+      strip.appendChild(arr);
+    }
+  });
 }
 
 function renderYouTubeBlock(trip) {
@@ -363,18 +500,31 @@ function renderYouTubeBlock(trip) {
   $("ytTitle").textContent = yt.title || trip.title;
   $("ytThumb").src = `https://img.youtube.com/vi/${yt.videoId}/hqdefault.jpg`;
 
-  const stop = trip.stops.find((s) => s.id === selectedStopId);
+  const stops = getOrderedStops(trip);
+  const stop = stops.find((s) => s.id === selectedStopId);
   const sec = stop?.sec || yt.defaultStart || 0;
   $("openYtExternalLink").href = `https://www.youtube.com/watch?v=${yt.videoId}${sec ? `&t=${sec}s` : ""}`;
   $("toggleYtPlayerBtn").textContent = ytPlayerOpen ? "영상 접기" : "영상 열기";
   $("ytEmbedWrap").classList.toggle("hidden", !ytPlayerOpen);
   $("ytPreviewRow").classList.toggle("hidden", ytPlayerOpen);
+
+  // Mobile YouTube chapter jump list
+  const chapList = $("ytChapterList");
+  chapList.innerHTML = "";
+  stops.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.className = "yt-chapter-btn";
+    b.innerHTML = `<span>${i + 1}. ${escapeHtml(s.name)}</span><span style="color:var(--primary)">▶ ${escapeHtml(s.time || formatSec(s.sec))}</span>`;
+    b.onclick = () => playYouTubeAt(s.sec || 0);
+    chapList.appendChild(b);
+  });
 }
 
 function playYouTubeAt(sec) {
   const trip = getCurrentTrip();
   if (!trip?.youtube?.videoId) return;
   ytPlayerOpen = true;
+  if (window.innerWidth < 1024) setMobileTab("youtube");
   $("ytEmbedWrap").classList.remove("hidden");
   $("ytPreviewRow").classList.add("hidden");
   $("toggleYtPlayerBtn").textContent = "영상 접기";
@@ -385,8 +535,9 @@ function playYouTubeAt(sec) {
 function renderCategoryFilters(trip) {
   const bar = $("categoryFilterBar");
   bar.innerHTML = "";
+  const stops = getOrderedStops(trip);
   Object.entries(CATEGORIES).forEach(([key, cfg]) => {
-    const count = key === "all" ? trip.stops.length : trip.stops.filter((s) => s.category === key).length;
+    const count = key === "all" ? stops.length : stops.filter((s) => s.category === key).length;
     if (key !== "all" && count === 0) return;
     const btn = document.createElement("button");
     btn.className = `filter-pill ${activeCategory === key ? "active" : ""}`;
@@ -401,18 +552,25 @@ function renderCategoryFilters(trip) {
   });
 }
 
+function buildLegTransitUrl(fromStop, toStop, isTransit) {
+  const mode = isTransit ? "transit" : "walking";
+  return `https://www.google.com/maps/dir/?api=1&origin=${fromStop.lat},${fromStop.lng}&destination=${toStop.lat},${toStop.lng}&travelmode=${mode}`;
+}
+
 function renderStopDetail(trip) {
   const card = $("stopDetailCard");
-  const idx = trip.stops.findIndex((s) => s.id === selectedStopId);
+  const stops = getOrderedStops(trip);
+  const idx = stops.findIndex((s) => s.id === selectedStopId);
   if (idx === -1) {
-    card.innerHTML = `<div class="muted-xs">등록된 장소가 없습니다. 우측 <strong>＋ 장소 추가</strong> 버튼으로 첫 장소를 추가해 보세요.</div>`;
+    card.innerHTML = `<div class="muted-xs">등록된 장소가 없습니다. <strong>＋ 장소 추가</strong>로 첫 장소를 등록해 보세요.</div>`;
     return;
   }
-  const s = trip.stops[idx];
+  const s = stops[idx];
   const col = getZoneColor(trip, s.zone);
   const legs = getTripLegs(trip);
   const inLeg = legs.find((l) => l.to === s.id);
-  const prev = inLeg ? trip.stops.find((x) => x.id === inLeg.from) : null;
+  const prev = inLeg ? stops.find((x) => x.id === inLeg.from) : null;
+  const isTransit = trip.transportMode === "transit";
   const catLabel = CATEGORIES[s.category]?.label || "장소";
 
   const q = encodeURIComponent(s.searchQuery || `${s.name} ${s.address || ""}`.trim());
@@ -430,6 +588,7 @@ function renderStopDetail(trip) {
           <div class="stop-name-row">
             <h3 class="stop-name">${escapeHtml(s.name)}</h3>
             <span class="badge badge-muted">${catLabel}</span>
+            ${s.rankBadge ? `<span class="badge badge-accent">${escapeHtml(s.rankBadge)}</span>` : ""}
           </div>
           ${s.sub ? `<p class="stop-sub">${escapeHtml(s.sub)}</p>` : ""}
         </div>
@@ -437,9 +596,16 @@ function renderStopDetail(trip) {
       <button id="editStopBtn" class="btn btn-xs btn-ghost">수정</button>
     </div>
 
+    ${prev && inLeg.transit ? `
+      <div class="detail-transit-box">
+        <span>🚇 ${idx}번→${idx + 1}번: ${escapeHtml(inLeg.transit)}</span>
+        <a href="${buildLegTransitUrl(prev, s, true)}" target="_blank" rel="noopener noreferrer" class="leg-dir-link">길찾기 ↗</a>
+      </div>
+    ` : ""}
+
     <div class="detail-addr-box">
       <div class="detail-addr-text">
-        <div class="muted-xs">${prev ? `${idx}번(${escapeHtml(prev.name)})에서 약 ${inLeg.dist}m · 도보 ${Math.max(1, Math.round(inLeg.dist / 65))}분` : "출발 지점"}</div>
+        <div class="muted-xs">${prev ? `${idx}번(${escapeHtml(prev.name)})에서 약 ${inLeg.dist >= 1000 ? (inLeg.dist / 1000).toFixed(1) + "km" : inLeg.dist + "m"}${inLeg.durationMin ? ` · 약 ${inLeg.durationMin}분` : ` · 도보 ${Math.max(1, Math.round(inLeg.dist / 65))}분`}` : "출발 지점"}</div>
         <div class="detail-addr-main">${escapeHtml(s.address || `${s.lat}, ${s.lng}`)}</div>
       </div>
       <button id="copyStopAddrBtn" class="btn btn-xs btn-ghost">복사</button>
@@ -451,7 +617,7 @@ function renderStopDetail(trip) {
     ${ytVid ? `
       <div class="detail-yt-row">
         <button id="playStopYtBtn" class="btn btn-xs btn-primary">▶ 이 구간 영상 보기 (${s.time || formatSec(s.sec)})</button>
-        <a href="${ytDirectUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-xs btn-ghost">YouTube 앱에서 열기 ↗</a>
+        <a href="${ytDirectUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-xs btn-ghost">YouTube 앱 ↗</a>
       </div>
     ` : ""}
 
@@ -464,16 +630,16 @@ function renderStopDetail(trip) {
 
   $("copyStopAddrBtn").onclick = () => copyText(s.address || `${s.lat}, ${s.lng}`, "주소가 복사되었습니다");
   $("editStopBtn").onclick = () => openStopFormModal(s);
-  if (ytVid) {
-    $("playStopYtBtn").onclick = () => playYouTubeAt(s.sec || 0);
-  }
+  if (ytVid) $("playStopYtBtn").onclick = () => playYouTubeAt(s.sec || 0);
 }
 
 function renderStopTimeline(trip) {
   const wrap = $("stopTimeline");
   wrap.innerHTML = "";
+  const stops = getOrderedStops(trip);
   const legs = getTripLegs(trip);
-  const filtered = trip.stops.filter((s) => activeCategory === "all" || s.category === activeCategory);
+  const isTransit = trip.transportMode === "transit";
+  const filtered = stops.filter((s) => activeCategory === "all" || s.category === activeCategory);
 
   if (filtered.length === 0) {
     wrap.innerHTML = `<div style="padding:16px" class="muted-xs">해당 카테고리의 장소가 없습니다.</div>`;
@@ -481,44 +647,64 @@ function renderStopTimeline(trip) {
   }
 
   filtered.forEach((s) => {
-    const order = trip.stops.findIndex((x) => x.id === s.id) + 1;
+    const order = stops.findIndex((x) => x.id === s.id) + 1;
     const inLeg = legs.find((l) => l.to === s.id);
+    const prev = inLeg ? stops.find((x) => x.id === inLeg.from) : null;
     const col = getZoneColor(trip, s.zone);
+
+    // Show clean visual leg connector in full overview
+    if (inLeg && prev && activeCategory === "all") {
+      const conn = document.createElement("div");
+      conn.className = "leg-connector";
+      const distStr = inLeg.dist >= 1000 ? `${(inLeg.dist / 1000).toFixed(1)}km` : `${inLeg.dist}m`;
+      if (inLeg.transit) {
+        conn.innerHTML = `<span>↓ <strong>${escapeHtml(inLeg.transit)}</strong></span>
+          <a href="${buildLegTransitUrl(prev, s, true)}" target="_blank" rel="noopener noreferrer" class="leg-dir-link">길찾기 ↗</a>`;
+      } else {
+        conn.innerHTML = `<span>↓ ${isTransit ? "이동" : "도보"} 약 ${distStr} (${inLeg.durationMin || Math.max(1, Math.round(inLeg.dist / 65))}분)</span>`;
+      }
+      wrap.appendChild(conn);
+    }
+
     const row = document.createElement("button");
     row.className = `stop-row ${s.id === selectedStopId ? "active" : ""}`;
     row.innerHTML = `
       <span class="stop-row-num" style="background:${col}">${order}</span>
       <div class="stop-row-main">
-        <div class="stop-row-name">${escapeHtml(s.name)}</div>
+        <div class="stop-row-name">${escapeHtml(s.name)} ${s.rankBadge ? `<span class="muted-xs">(${escapeHtml(s.rankBadge)})</span>` : ""}</div>
         <div class="stop-row-addr">${escapeHtml(s.address || s.sub || "")}</div>
       </div>
       <div class="stop-row-right">
-        ${s.time ? `<div class="stop-row-time">${escapeHtml(s.time)}</div>` : ""}
-        <div class="stop-row-dist">${inLeg ? `+${inLeg.dist}m` : "출발"}</div>
+        ${s.time ? `<div class="stop-row-time">▶ ${escapeHtml(s.time)}</div>` : ""}
+        <div class="stop-row-dist">${s.stationHint ? escapeHtml(s.stationHint) : (inLeg ? (inLeg.dist >= 1000 ? (inLeg.dist/1000).toFixed(1)+"km" : `+${inLeg.dist}m`) : "출발")}</div>
       </div>
     `;
     row.onclick = () => {
       stopPlayback();
       selectStop(s.id, true);
+      if (window.innerWidth < 1024) setMobileTab("map");
     };
     wrap.appendChild(row);
   });
 }
 
 function buildGoogleMultiStopUrl(trip) {
-  if (!trip?.stops || trip.stops.length < 2) return "#";
-  const stops = trip.stops;
+  const stops = getOrderedStops(trip);
+  if (stops.length < 2) return "#";
+  const isTransit = trip.transportMode === "transit";
   const origin = `${stops[0].lat},${stops[0].lng}`;
   const dest = `${stops[stops.length - 1].lat},${stops[stops.length - 1].lng}`;
+  if (isTransit) {
+    // Google Maps transit mode works best per-leg or origin->destination; link first->last or multi-waypoint driving/walking preview
+    const middle = stops.slice(1, -1).slice(0, 8);
+    const wp = middle.map((s) => `${s.lat},${s.lng}`).join("|");
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${wp ? `&waypoints=${encodeURIComponent(wp)}` : ""}&travelmode=driving`;
+  }
   const middle = stops.slice(1, -1);
-  // Google Maps supports up to 9 waypoints; subsample evenly if more than 9
   let sampled = middle;
   if (middle.length > 9) {
     sampled = [];
-    for (let i = 0; i < 9; i++) {
-      const idx = Math.round((i * (middle.length - 1)) / 8);
-      sampled.push(middle[idx]);
-    }
+    for (let i = 0; i < 9; i++) sampled.push(middle[Math.round((i * (middle.length - 1)) / 8)]);
   }
   const wp = sampled.map((s) => `${s.lat},${s.lng}`).join("|");
   return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}${wp ? `&waypoints=${encodeURIComponent(wp)}` : ""}&travelmode=walking`;
@@ -526,19 +712,25 @@ function buildGoogleMultiStopUrl(trip) {
 
 function renderGoogleFullRouteLink(trip) {
   const link = $("googleFullRouteLink");
-  if (!trip?.stops || trip.stops.length < 2) {
+  const stops = getOrderedStops(trip);
+  if (stops.length < 2) {
     link.classList.add("hidden");
     return;
   }
   link.classList.remove("hidden");
   link.href = buildGoogleMultiStopUrl(trip);
+  link.textContent = trip.transportMode === "transit"
+    ? "🗺️ 구글지도 전체 10곳 동선 한눈에 보기 ↗"
+    : "🚶 구글지도 전체 코스 도보 길찾기 ↗";
 }
 
 function selectStop(id, panMap = false) {
   const trip = getCurrentTrip();
   if (!trip) return;
+  const stops = getOrderedStops(trip);
   selectedStopId = id;
-  const s = trip.stops.find((x) => x.id === id);
+  const s = stops.find((x) => x.id === id);
+  renderQuickRouteStrip(trip);
   renderStopDetail(trip);
   renderStopTimeline(trip);
   renderYouTubeBlock(trip);
@@ -546,12 +738,10 @@ function selectStop(id, panMap = false) {
   updateUrlParams();
 
   if (panMap && s) {
-    // Zoom deeper if adjacent stops are clustered closely
-    const nearAnother = trip.stops.some(
-      (o) => o.id !== s.id && haversineMeters([s.lat, s.lng], [o.lat, o.lng]) < 35
-    );
-    const targetZoom = nearAnother ? Math.max(map.getZoom(), 18) : Math.max(map.getZoom(), 17);
-    map.flyTo([s.lat, s.lng], targetZoom, { duration: 0.55 });
+    const isTransit = trip.transportMode === "transit";
+    const nearAnother = stops.some((o) => o.id !== s.id && haversineMeters([s.lat, s.lng], [o.lat, o.lng]) < 35);
+    const targetZoom = isTransit ? Math.max(map.getZoom(), 15) : (nearAnother ? Math.max(map.getZoom(), 18) : Math.max(map.getZoom(), 17));
+    map.flyTo([s.lat, s.lng], targetZoom, { duration: 0.5 });
   }
 }
 
@@ -566,26 +756,28 @@ function stopPlayback() {
 
 function startPlayback() {
   const trip = getCurrentTrip();
-  if (!trip || !trip.stops.length) return;
+  const stops = getOrderedStops(trip);
+  if (!stops.length) return;
   if (playTimer) {
     stopPlayback();
     return;
   }
   $("playRouteBtn").textContent = "⏸ 정지";
-  let curIdx = trip.stops.findIndex((s) => s.id === selectedStopId);
-  if (curIdx < 0 || curIdx >= trip.stops.length - 1) curIdx = 0;
-  selectStop(trip.stops[curIdx].id, true);
+  let curIdx = stops.findIndex((s) => s.id === selectedStopId);
+  if (curIdx < 0 || curIdx >= stops.length - 1) curIdx = 0;
+  selectStop(stops[curIdx].id, true);
 
   playTimer = setInterval(() => {
     const t = getCurrentTrip();
-    const idx = t.stops.findIndex((s) => s.id === selectedStopId);
-    if (idx >= t.stops.length - 1) {
+    const st = getOrderedStops(t);
+    const idx = st.findIndex((s) => s.id === selectedStopId);
+    if (idx >= st.length - 1) {
       stopPlayback();
-      const bounds = L.latLngBounds(t.stops.map((s) => [s.lat, s.lng]));
-      map.fitBounds(bounds, { padding: [46, 46], maxZoom: 17 });
+      const bounds = L.latLngBounds(st.map((s) => [s.lat, s.lng]));
+      map.fitBounds(bounds, { padding: [38, 38], maxZoom: t.transportMode === "transit" ? 13 : 16 });
       return;
     }
-    selectStop(t.stops[idx + 1].id, true);
+    selectStop(st[idx + 1].id, true);
   }, 2400);
 }
 
@@ -596,7 +788,8 @@ function openTripsModal() {
   trips.forEach((t) => {
     const legs = getTripLegs(t);
     const dist = legs.reduce((a, l) => a + l.dist, 0);
-    const distStr = dist >= 1000 ? `${(dist / 1000).toFixed(2)} km` : `${dist} m`;
+    const distStr = dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${dist} m`;
+    const modeLabel = t.transportMode === "transit" ? "🚇 대중교통" : "🚶 도보";
     const thumb = t.youtube?.videoId
       ? `<img class="trip-card-thumb" src="https://img.youtube.com/vi/${t.youtube.videoId}/hqdefault.jpg" alt="" />`
       : `<div class="trip-card-thumb">🗺️</div>`;
@@ -606,6 +799,7 @@ function openTripsModal() {
       ${thumb}
       <div class="trip-card-body">
         <div class="summary-meta-row">
+          <span class="badge badge-mode">${modeLabel}</span>
           <span class="badge badge-accent">${escapeHtml(t.region || "여행")}</span>
           <span class="muted-xs">${t.stops.length}곳 · ${distStr}</span>
         </div>
@@ -616,6 +810,7 @@ function openTripsModal() {
     card.onclick = () => {
       stopPlayback();
       ytPlayerOpen = false;
+      routeOrderMode = "optimal";
       $("ytIframe").src = "";
       currentTripId = t.id;
       selectedStopId = t.stops[0]?.id ?? null;
@@ -634,6 +829,7 @@ function openTripFormModal(tripToEdit = null) {
   $("tfId").value = tripToEdit?.id || "";
   $("tfTitle").value = tripToEdit?.title || "";
   $("tfRegion").value = tripToEdit?.region || "";
+  $("tfMode").value = tripToEdit?.transportMode || "walking";
   $("tfDuration").value = tripToEdit?.durationText || "";
   $("tfSubtitle").value = tripToEdit?.subtitle || "";
   $("tfYtUrl").value = tripToEdit?.youtube?.videoId ? `https://www.youtube.com/watch?v=${tripToEdit.youtube.videoId}` : "";
@@ -647,10 +843,7 @@ function openTripFormModal(tripToEdit = null) {
 function updateTripYtPreview() {
   const { videoId } = parseYouTubeUrl($("tfYtUrl").value);
   const box = $("tfYtPreview");
-  if (!videoId) {
-    box.classList.add("hidden");
-    return;
-  }
+  if (!videoId) { box.classList.add("hidden"); return; }
   box.classList.remove("hidden");
   $("tfYtThumb").src = `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`;
   $("tfYtIdText").textContent = `YouTube ID: ${videoId}`;
@@ -663,20 +856,19 @@ function handleTripFormSubmit(e) {
   if (!title) return;
 
   const { videoId, start } = parseYouTubeUrl($("tfYtUrl").value);
-  const youtube = videoId
-    ? {
-        videoId,
-        channel: $("tfYtChannel").value.trim() || "YouTube",
-        title: $("tfYtTitle").value.trim() || title,
-        defaultStart: start
-      }
-    : null;
+  const youtube = videoId ? {
+    videoId,
+    channel: $("tfYtChannel").value.trim() || "YouTube",
+    title: $("tfYtTitle").value.trim() || title,
+    defaultStart: start
+  } : null;
 
   if (existingId) {
     const t = trips.find((x) => x.id === existingId);
     if (t) {
       t.title = title;
       t.region = $("tfRegion").value.trim();
+      t.transportMode = $("tfMode").value;
       t.durationText = $("tfDuration").value.trim();
       t.subtitle = $("tfSubtitle").value.trim();
       t.youtube = youtube;
@@ -687,6 +879,7 @@ function handleTripFormSubmit(e) {
       id: `trip-${Date.now()}`,
       title,
       region: $("tfRegion").value.trim() || "새 여행",
+      transportMode: $("tfMode").value,
       subtitle: $("tfSubtitle").value.trim(),
       durationText: $("tfDuration").value.trim(),
       youtube,
@@ -699,7 +892,7 @@ function handleTripFormSubmit(e) {
     selectedStopId = null;
     ytPlayerOpen = false;
     $("ytIframe").src = "";
-    showToast("새 여행 코스를 만들었습니다! 장소를 추가해 보세요.");
+    showToast("새 여행 코스를 만들었습니다!");
   }
 
   saveState();
@@ -729,6 +922,7 @@ function openStopFormModal(stopToEdit = null) {
 function startPickMode() {
   pickingForStopModal = true;
   closeModal("stopFormModal");
+  if (window.innerWidth < 1024) setMobileTab("map");
   $("pickModeBanner").classList.remove("hidden");
 }
 
@@ -740,16 +934,12 @@ function endPickMode(reopenModal = false) {
 
 async function geocodeAddressInput() {
   const q = $("sfAddress").value.trim() || $("sfName").value.trim();
-  if (!q) {
-    $("geocodeStatus").textContent = "주소나 장소명을 입력해 주세요.";
-    return;
-  }
+  if (!q) { $("geocodeStatus").textContent = "주소나 장소명을 입력해 주세요."; return; }
   $("geocodeStatus").textContent = "좌표를 검색하는 중...";
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`;
-    const res = await fetch(url, { headers: { "Accept-Language": "ko" } });
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`, { headers: { "Accept-Language": "ko" } });
     const data = await res.json();
-    if (data && data.length > 0) {
+    if (data?.length) {
       $("sfLat").value = Number(data[0].lat).toFixed(6);
       $("sfLng").value = Number(data[0].lon).toFixed(6);
       $("geocodeStatus").textContent = `찾음: ${data[0].display_name}`;
@@ -757,7 +947,7 @@ async function geocodeAddressInput() {
       $("geocodeStatus").textContent = "검색 결과가 없습니다. '지도에서 직접 위치 클릭'을 이용해 보세요.";
     }
   } catch {
-    $("geocodeStatus").textContent = "검색 요청에 실패했습니다. 지도에서 직접 클릭해 지정해 주세요.";
+    $("geocodeStatus").textContent = "검색 실패. 지도에서 직접 클릭해 지정해 주세요.";
   }
 }
 
@@ -765,14 +955,10 @@ function handleStopFormSubmit(e) {
   e.preventDefault();
   const trip = getCurrentTrip();
   if (!trip) return;
-
   const origId = $("sfOrigId").value ? Number($("sfOrigId").value) : null;
   const lat = Number($("sfLat").value);
   const lng = Number($("sfLng").value);
-  if (Number.isNaN(lat) || Number.isNaN(lng)) {
-    showToast("올바른 위도·경도를 입력해 주세요");
-    return;
-  }
+  if (Number.isNaN(lat) || Number.isNaN(lng)) { showToast("올바른 위도·경도를 입력해 주세요"); return; }
 
   const timeStr = $("sfTime").value.trim();
   const sec = parseTimeToSec(timeStr);
@@ -785,18 +971,14 @@ function handleStopFormSubmit(e) {
     sec,
     address: $("sfAddress").value.trim(),
     searchQuery: `${$("sfName").value.trim()} ${$("sfAddress").value.trim()}`.trim(),
-    lat,
-    lng,
+    lat, lng,
     highlight: $("sfHighlight").value.trim(),
     tip: $("sfTip").value.trim()
   };
 
   if (origId != null) {
     const idx = trip.stops.findIndex((s) => s.id === origId);
-    if (idx !== -1) {
-      trip.stops[idx] = { ...trip.stops[idx], ...payload };
-      selectedStopId = origId;
-    }
+    if (idx !== -1) { trip.stops[idx] = { ...trip.stops[idx], ...payload }; selectedStopId = origId; }
     showToast("장소 정보를 수정했습니다");
   } else {
     const nextId = trip.stops.reduce((m, s) => Math.max(m, Number(s.id) || 0), 0) + 1;
@@ -804,7 +986,6 @@ function handleStopFormSubmit(e) {
     selectedStopId = nextId;
     showToast("새 장소를 추가했습니다");
   }
-
   saveState();
   closeModal("stopFormModal");
   renderAll(true);
@@ -813,27 +994,26 @@ function handleStopFormSubmit(e) {
 // --- Share & Backup ---
 function buildKakaoShareMessage(trip) {
   const pageUrl = window.location.href;
+  const stops = getOrderedStops(trip);
   const legs = getTripLegs(trip);
   const totalDist = legs.reduce((a, l) => a + l.dist, 0);
-  const distStr = totalDist >= 1000 ? `${(totalDist / 1000).toFixed(2)}km` : `${totalDist}m`;
+  const distStr = totalDist >= 1000 ? `${(totalDist / 1000).toFixed(1)}km` : `${totalDist}m`;
+  const modeIcon = trip.transportMode === "transit" ? "🚇 대중교통" : "🚶 도보";
 
   const lines = [
     `🗺️ [${trip.title}] 여행 동선 지도`,
-    `📍 ${trip.region || ""} · ${trip.stops.length}곳 · 도보 약 ${distStr}`,
+    `📍 ${trip.region || ""} · ${stops.length}곳 · ${modeIcon} 약 ${distStr}`,
     "",
-    `👉 인터랙티브 동선 지도 열기:`,
+    `👉 동선 지도 바로 열기:`,
     pageUrl
   ];
   if (trip.youtube?.videoId) {
     lines.push("", `▶️ 관련 유튜브 (${trip.youtube.channel || "YouTube"}):`, `https://www.youtube.com/watch?v=${trip.youtube.videoId}`);
   }
   lines.push("", "📌 이동 순서:");
-  trip.stops.forEach((s, i) => {
+  stops.forEach((s, i) => {
     lines.push(`${i + 1}. ${s.name}${s.time ? ` (${s.time})` : ""}${s.address ? ` - ${s.address}` : ""}`);
   });
-  if (trip.stops.length >= 2) {
-    lines.push("", "🚶 구글지도 전체 도보 길찾기:", buildGoogleMultiStopUrl(trip));
-  }
   return lines.join("\n");
 }
 
@@ -845,7 +1025,7 @@ function openShareModal() {
 }
 
 function exportTripsJson() {
-  const blob = new Blob([JSON.stringify({ version: 1, updatedAt: new Date().toISOString().slice(0, 10), trips }, null, 2)], {
+  const blob = new Blob([JSON.stringify({ version: 2, updatedAt: new Date().toISOString().slice(0, 10), trips }, null, 2)], {
     type: "application/json;charset=utf-8"
   });
   const a = document.createElement("a");
@@ -877,7 +1057,6 @@ function importTripsJson(file) {
   reader.readAsText(file, "utf-8");
 }
 
-// --- Modal & Helper Primitives ---
 function openModal(id) { $(id).classList.remove("hidden"); }
 function closeModal(id) { $(id).classList.add("hidden"); }
 
@@ -896,21 +1075,13 @@ async function copyText(text, successMsg) {
   }
 }
 
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 // --- Bootstrap ---
 async function init() {
   initTheme();
   initMap();
 
   try {
-    const res = await fetch("./data/trips.json", { cache: "no-cache" });
+    const res = await fetch("./data/trips.json?v=4", { cache: "no-store" });
     const data = await res.json();
     baseTrips = data.trips || [];
   } catch (e) {
@@ -918,25 +1089,21 @@ async function init() {
     baseTrips = [];
   }
 
-  // Merge localStorage edits with baseTrips (add any new repo trips that aren't in localStorage yet)
+  // Merge user custom trips while always refreshing built-in repo trips from data/trips.json
+  const baseById = new Map(baseTrips.map((t) => [t.id, t]));
   const savedRaw = localStorage.getItem(STORAGE_KEY);
+  trips = JSON.parse(JSON.stringify(baseTrips));
   if (savedRaw) {
     try {
       const saved = JSON.parse(savedRaw);
-      if (Array.isArray(saved.trips) && saved.trips.length) {
-        trips = saved.trips;
-        const existingIds = new Set(trips.map((t) => t.id));
-        baseTrips.forEach((bt) => {
-          if (!existingIds.has(bt.id)) trips.push(JSON.parse(JSON.stringify(bt)));
+      if (Array.isArray(saved.trips)) {
+        saved.trips.forEach((st) => {
+          if (!baseById.has(st.id)) trips.push(st);
         });
       }
-    } catch {
-      trips = JSON.parse(JSON.stringify(baseTrips));
-    }
+    } catch { /* ignore */ }
   }
-  if (!trips.length) trips = JSON.parse(JSON.stringify(baseTrips));
 
-  // Read URL params (?trip=...&stop=...)
   const params = new URLSearchParams(window.location.search);
   const paramTrip = params.get("trip");
   const paramStop = params.get("stop");
@@ -953,25 +1120,40 @@ async function init() {
 }
 
 function bindEvents() {
+  document.querySelectorAll(".m-tab").forEach((btn) => {
+    btn.onclick = () => setMobileTab(btn.dataset.mtab);
+  });
+
   $("themeToggleBtn").onclick = () => {
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
     applyTheme(!isDark);
   };
   $("tileStyleSelect").onchange = (e) => setTileLayer(e.target.value);
 
+  $("toggleLabelsBtn").onclick = () => {
+    showLabels = !showLabels;
+    $("toggleLabelsBtn").classList.toggle("active", showLabels);
+    $("map").classList.toggle("hide-labels", !showLabels);
+  };
+
+  $("expandMapBtn").onclick = () => {
+    const sec = document.querySelector(".map-section");
+    const expanded = sec.classList.toggle("expanded");
+    $("expandMapBtn").textContent = expanded ? "⤡ 기본" : "⤢ 크게";
+    setTimeout(() => map.invalidateSize(), 260);
+  };
+
   $("fitAllBtn").onclick = () => {
     const trip = getCurrentTrip();
-    if (!trip?.stops.length) return;
+    const stops = getOrderedStops(trip);
+    if (!stops.length) return;
     stopPlayback();
-    const bounds = L.latLngBounds(trip.stops.map((s) => [s.lat, s.lng]));
-    map.fitBounds(bounds, { padding: [46, 46], maxZoom: 17 });
+    const bounds = L.latLngBounds(stops.map((s) => [s.lat, s.lng]));
+    map.fitBounds(bounds, { padding: [38, 38], maxZoom: trip.transportMode === "transit" ? 13 : 16 });
   };
 
   $("locateMeBtn").onclick = () => {
-    if (!navigator.geolocation) {
-      showToast("이 브라우저에서는 위치 정보를 지원하지 않습니다");
-      return;
-    }
+    if (!navigator.geolocation) { showToast("이 브라우저에서는 위치 정보를 지원하지 않습니다"); return; }
     showToast("현재 위치를 확인하는 중...");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -986,25 +1168,31 @@ function bindEvents() {
     );
   };
 
+  $("orderOptimalBtn").onclick = () => {
+    routeOrderMode = "optimal";
+    renderAll(true);
+  };
+  $("orderVideoBtn").onclick = () => {
+    routeOrderMode = "video";
+    renderAll(true);
+  };
+
   $("prevStopBtn").onclick = () => {
-    const trip = getCurrentTrip();
-    if (!trip?.stops.length) return;
+    const stops = getOrderedStops(getCurrentTrip());
+    if (!stops.length) return;
     stopPlayback();
-    const idx = trip.stops.findIndex((s) => s.id === selectedStopId);
-    const prev = idx > 0 ? trip.stops[idx - 1] : trip.stops[trip.stops.length - 1];
-    selectStop(prev.id, true);
+    const idx = stops.findIndex((s) => s.id === selectedStopId);
+    selectStop((idx > 0 ? stops[idx - 1] : stops[stops.length - 1]).id, true);
   };
   $("nextStopBtn").onclick = () => {
-    const trip = getCurrentTrip();
-    if (!trip?.stops.length) return;
+    const stops = getOrderedStops(getCurrentTrip());
+    if (!stops.length) return;
     stopPlayback();
-    const idx = trip.stops.findIndex((s) => s.id === selectedStopId);
-    const next = idx < trip.stops.length - 1 ? trip.stops[idx + 1] : trip.stops[0];
-    selectStop(next.id, true);
+    const idx = stops.findIndex((s) => s.id === selectedStopId);
+    selectStop((idx < stops.length - 1 ? stops[idx + 1] : stops[0]).id, true);
   };
   $("playRouteBtn").onclick = startPlayback;
 
-  // YouTube toggles
   $("toggleYtPlayerBtn").onclick = () => {
     if (ytPlayerOpen) {
       ytPlayerOpen = false;
@@ -1012,17 +1200,16 @@ function bindEvents() {
       renderYouTubeBlock(getCurrentTrip());
     } else {
       const trip = getCurrentTrip();
-      const stop = trip?.stops.find((s) => s.id === selectedStopId);
+      const stop = getOrderedStops(trip).find((s) => s.id === selectedStopId);
       playYouTubeAt(stop?.sec || trip?.youtube?.defaultStart || 0);
     }
   };
   $("ytPreviewRow").onclick = () => {
     const trip = getCurrentTrip();
-    const stop = trip?.stops.find((s) => s.id === selectedStopId);
+    const stop = getOrderedStops(trip).find((s) => s.id === selectedStopId);
     playYouTubeAt(stop?.sec || trip?.youtube?.defaultStart || 0);
   };
 
-  // Modals
   $("openTripsBtn").onclick = openTripsModal;
   $("newTripBtn").onclick = () => openTripFormModal(null);
   $("modalNewTripBtn").onclick = () => { closeModal("tripsModal"); openTripFormModal(null); };
@@ -1033,8 +1220,7 @@ function bindEvents() {
   $("tfYtUrl").addEventListener("input", updateTripYtPreview);
   $("tripForm").onsubmit = handleTripFormSubmit;
   $("deleteTripBtn").onclick = () => {
-    if (trips.length <= 1) return;
-    if (!confirm("이 여행 코스를 삭제할까요?")) return;
+    if (trips.length <= 1 || !confirm("이 여행 코스를 삭제할까요?")) return;
     trips = trips.filter((t) => t.id !== currentTripId);
     currentTripId = trips[0].id;
     selectedStopId = trips[0].stops[0]?.id ?? null;
@@ -1063,12 +1249,9 @@ function bindEvents() {
   $("copyKakaoMsgBtn").onclick = () => copyText($("kakaoPreviewText").value, "카카오톡 공유 메시지가 복사되었습니다!");
   $("copyPageUrlBtn").onclick = () => copyText(window.location.href, "현재 여행 링크가 복사되었습니다!");
   $("exportJsonBtn").onclick = exportTripsJson;
-  $("importJsonInput").onchange = (e) => {
-    if (e.target.files?.[0]) importTripsJson(e.target.files[0]);
-    e.target.value = "";
-  };
+  $("importJsonInput").onchange = (e) => { if (e.target.files?.[0]) importTripsJson(e.target.files[0]); e.target.value = ""; };
   $("resetDataBtn").onclick = () => {
-    if (!confirm("브라우저에 저장된 수정 내역을 지우고 GitHub 기본 데이터로 복원할까요?")) return;
+    if (!confirm("브라우저 수정 내역을 지우고 GitHub 기본 데이터로 복원할까요?")) return;
     localStorage.removeItem(STORAGE_KEY);
     trips = JSON.parse(JSON.stringify(baseTrips));
     currentTripId = trips[0]?.id ?? null;
@@ -1082,9 +1265,7 @@ function bindEvents() {
     btn.onclick = () => closeModal(btn.dataset.close);
   });
   document.querySelectorAll(".modal-backdrop").forEach((bd) => {
-    bd.addEventListener("click", (e) => {
-      if (e.target === bd) bd.classList.add("hidden");
-    });
+    bd.addEventListener("click", (e) => { if (e.target === bd) bd.classList.add("hidden"); });
   });
 }
 
