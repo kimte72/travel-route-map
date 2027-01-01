@@ -163,6 +163,9 @@ html, body {
   height: 100%;
   z-index: 1;
 }
+.map-canvas.dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(85%);
+}
 
 .pick-banner {
   position: absolute;
@@ -544,7 +547,10 @@ html, body {
   gap: 5px;
   overflow-x: auto;
   padding-bottom: 2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
+.filter-pills::-webkit-scrollbar { display: none; }
 .filter-pill {
   padding: 4px 10px;
   border-radius: 999px;
@@ -774,7 +780,23 @@ html, body {
   .workspace { flex-direction: column; overflow: visible; }
   .map-section { height: 50dvh; min-height: 330px; flex: none; }
   .side-panel { width: 100%; border-left: none; border-top: 1px solid var(--border); overflow: visible; }
-  .switcher-title { max-width: 150px; }
+  .switcher-title { max-width: 160px; }
   .leg-pill { display: none; }
   .field-row-3 { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 600px) {
+  .topbar {
+    height: auto;
+    min-height: 54px;
+    padding: 8px 10px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .topbar-left { flex: 1 1 100%; }
+  .trip-switcher-btn { width: 100%; justify-content: space-between; }
+  .switcher-text { flex: 1; }
+  .switcher-title { max-width: none; }
+  .topbar-actions { width: 100%; justify-content: flex-end; }
+  .topbar-actions .btn:not(.btn-icon) { flex: 1; padding: 6px 8px; font-size: 12px; }
 }

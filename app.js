@@ -17,17 +17,29 @@ const DEFAULT_ZONES = [
 ];
 
 const TILE_LAYERS = {
-  voyager: {
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    attr: "&copy; OpenStreetMap &copy; CARTO"
-  },
   osm: {
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attr: "&copy; OpenStreetMap contributors"
+    attr: "&copy; OpenStreetMap contributors",
+    maxNativeZoom: 19,
+    darkFilter: false
   },
   dark: {
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attr: "&copy; OpenStreetMap &copy; CARTO"
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attr: "&copy; OpenStreetMap contributors",
+    maxNativeZoom: 19,
+    darkFilter: true
+  },
+  esri: {
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    attr: "&copy; Esri, HERE, Garmin, OpenStreetMap",
+    maxNativeZoom: 18,
+    darkFilter: false
+  },
+  satellite: {
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attr: "&copy; Esri, Maxar, Earthstar Geographics",
+    maxNativeZoom: 18,
+    darkFilter: false
   }
 };
 
@@ -170,7 +182,7 @@ function applyTheme(isDark) {
   $("themeToggleBtn").textContent = isDark ? "☀️" : "🌙";
   localStorage.setItem(THEME_KEY, isDark ? "dark" : "light");
   if (map) {
-    const desired = isDark ? "dark" : "voyager";
+    const desired = isDark ? "dark" : "osm";
     $("tileStyleSelect").value = desired;
     setTileLayer(desired);
   }
@@ -182,7 +194,7 @@ function initMap() {
   L.control.zoom({ position: "topright" }).addTo(map);
 
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  const initialStyle = isDark ? "dark" : "voyager";
+  const initialStyle = isDark ? "dark" : "osm";
   $("tileStyleSelect").value = initialStyle;
   setTileLayer(initialStyle);
 
@@ -200,9 +212,14 @@ function initMap() {
 }
 
 function setTileLayer(styleKey) {
-  const cfg = TILE_LAYERS[styleKey] || TILE_LAYERS.voyager;
+  const cfg = TILE_LAYERS[styleKey] || TILE_LAYERS.osm;
   if (currentTileLayer) map.removeLayer(currentTileLayer);
-  currentTileLayer = L.tileLayer(cfg.url, { attribution: cfg.attr, maxZoom: 20 }).addTo(map);
+  currentTileLayer = L.tileLayer(cfg.url, {
+    attribution: cfg.attr,
+    maxNativeZoom: cfg.maxNativeZoom || 19,
+    maxZoom: 20
+  }).addTo(map);
+  $("map").classList.toggle("dark-tiles", Boolean(cfg.darkFilter));
 }
 
 function renderMapForTrip(fitBounds = true) {
